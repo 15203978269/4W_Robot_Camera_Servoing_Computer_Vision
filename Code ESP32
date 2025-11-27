@@ -1,0 +1,147 @@
+#include <Arduino.h>
+
+// Motor pins (L298N driver)
+#define MOTOR_LEFT_ENA 5
+#define MOTOR_LEFT_IN1 17
+#define MOTOR_LEFT_IN2 16
+
+#define MOTOR_RIGHT_ENB 18
+#define MOTOR_RIGHT_IN3 19
+#define MOTOR_RIGHT_IN4 21
+
+// Motor control variables
+float current_left_speed = 0;
+float current_right_speed = 0;
+float target_left_speed = 0;
+float target_right_speed = 0;
+
+unsigned long last_command_time = 0;
+unsigned long last_update_time = 0;
+const unsigned long COMMAND_TIMEOUT = 500; // Stop after 500ms no command
+const float MAX_ACCELERATION = 0.1; // Speed change per update
+
+void setup() {
+  Serial.begin(115200);
+  
+  // Setup motor pins
+  pinMode(MOTOR_LEFT_ENA, OUTPUT);
+  pinMode(MOTOR_LEFT_IN1, OUTPUT);
+  pinMode(MOTOR_LEFT_IN2, OUTPUT);
+  
+  pinMode(MOTOR_RIGHT_ENB, OUTPUT);
+  pinMode(MOTOR_RIGHT_IN3, OUTPUT);
+  pinMode(MOTOR_RIGHT_IN4, OUTPUT);
+  
+  // Stop motors initially
+  stopMotors();
+  
+  Serial.println("ESP32 Motor Controller Ready");
+}
+
+void loop() {
+  // Read commands from Raspberry Pi
+  if (Serial.available()) {
+    String command = Serial.readStringUntil('\n');
+    processCommand(command);
+    last_command_time = millis();
+  }
+  
+  // Smooth motor speed updates
+  if (millis() - last_update_time > 50) { // Update every 50ms
+    updateMotorSpeeds();
+    last_update_time = millis();
+  }
+  
+  // Safety timeout
+  if (millis() - last_command_time > COMMAND_TIMEOUT) {
+    target_left_speed = 0;
+    target_right_speed = 0;
+  }
+}
+
+void processCommand(String command) {
+  // Parse command: "action,left_speed,right_speed"
+  int firstComma = command.indexOf(',');
+  int secondComma = command.indexOf(',', firstComma + 1);
+  
+  if (firstComma == -1 || secondComma == -1) return;
+  
+  String action = command.substring(0, firstComma);
+  float left_speed = command.substring(firstComma + 1, secondComma).toFloat();
+  float right_speed = command.substring(secondComma + 1).toFloat();
+  
+  // Apply action-based speed adjustments
+  if (action == "forward") {
+    target_left_speed = left_speed;
+    target_right_speed = right_speed;
+  } 
+  else if (action == "left") {
+    target_left_speed = left_speed;
+    target_right_speed = right_speed;
+  }
+  else if (action == "right") {
+    target_left_speed = left_speed;
+    target_right_speed = right_speed;
+  }
+  else if (action == "stop") {
+    target_left_speed = 0;
+    target_right_speed = 0;
+  }
+}
+
+void updateMotorSpeeds() {
+  // Smooth acceleration for left motor
+  float left_diff = target_left_speed - current_left_speed;
+  if (abs(left_diff) > MAX_ACCELERATION) {
+    current_left_speed += (left_diff > 0) ? MAX_ACCELERATION : -MAX_ACCELERATION;
+  } else {
+    current_left_speed = target_left_speed;
+  }
+  
+  // Smooth acceleration for right motor
+  float right_diff = target_right_speed - current_right_speed;
+  if (abs(right_diff) > MAX_ACCELERATION) {
+    current_right_speed += (right_diff > 0) ? MAX_ACCELERATION : -MAX_ACCELERATION;
+  } else {
+    current_right_speed = target_right_speed;
+  }
+  
+  // Apply motor speeds
+  setMotorSpeed(MOTOR_LEFT_ENA, MOTOR_LEFT_IN1, MOTOR_LEFT_IN2, current_left_speed);
+  setMotorSpeed(MOTOR_RIGHT_ENB, MOTOR_RIGHT_IN3, MOTOR_RIGHT_IN4, current_right_speed);
+}
+
+void setMotorSpeed(int enPin, int in1, int in2, float speed) {
+  speed = constrain(speed, -1.0, 1.0);
+  int pwmValue = abs(speed) * 255;
+  
+  if (speed > 0.1) { // Forward
+    digitalWrite(in1, HIGH);
+    digitalWrite(in2, LOW);
+    analogWrite(enPin, pwmValue);
+  }
+  else if (speed < -0.1) { // Backward
+    digitalWrite(in1, LOW);
+    digitalWrite(in2, HIGH);
+    analogWrite(enPin, pwmValue);
+  }
+  else { // Stop
+    digitalWrite(in1, LOW);
+    digitalWrite(in2, LOW);
+    analogWrite(enPin, 0);
+  }
+}
+
+void stopMotors() {
+  digitalWrite(MOTOR_LEFT_IN1, LOW);
+  digitalWrite(MOTOR_LEFT_IN2, LOW);
+  digitalWrite(MOTOR_RIGHT_IN3, LOW);
+  digitalWrite(MOTOR_RIGHT_IN4, LOW);
+  analogWrite(MOTOR_LEFT_ENA, 0);
+  analogWrite(MOTOR_RIGHT_ENB, 0);
+  
+  current_left_speed = 0;
+  current_right_speed = 0;
+  target_left_speed = 0;
+  target_right_speed = 0;
+}
